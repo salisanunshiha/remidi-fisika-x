@@ -1,7 +1,7 @@
 // ============================================================================
 // KONFIGURASI UTAMA
 // ============================================================================
-const GAS_WEB_APP_URL = "TEMPEL_URL_WEB_APP_GOOGLE_APPS_SCRIPT_DI_SINI";
+const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxLMel-_EnlRm8vrXBriNwxIXZDcZHfo03BvZAdi956grrHCNfCwOokAouyQ7xZhqe2/exec";
 const EXAM_DURATION_SEC = 45 * 60; // 45 menit
 const MAX_VIOLATIONS = 3;
 const TOTAL_EXAM_QUESTIONS = 25;
