@@ -5,7 +5,7 @@ const GAS_WEB_APP_URL = "https://script.google.com/macros/s/AKfycbxLMel-_EnlRm8v
 const EXAM_DURATION_SEC = 45 * 60; // 45 menit
 const MAX_VIOLATIONS = 3;
 const TOTAL_EXAM_QUESTIONS = 25;
-// Hash FNV-1a untuk PIN Guru default: "92026"
+// Hash FNV-1a untuk PIN Guru default: "123456"
 const TEACHER_PIN_HASH = "3576278137";
 const STORAGE_KEY = "sman9_remidi_fisika_x_state_v1";
 
