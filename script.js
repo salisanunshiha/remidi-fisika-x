@@ -223,8 +223,42 @@ function renderQuestion(index) {
       const isSelected = examState.userAnswers[q.id] === opt.id;
       const btn = document.createElement("button");
       btn.type = "button";
-      btn.className = "option-btn" + (isSelected ? " selected" : "");
-      btn.innerHTML = `<span class="opt-letter">${opt.id}.</span> <span>${opt.text}</span>`;
+      btn.className = "option-btn" + (isSelected ? " selected active" : "");
+
+      // Paksa tampilan visual & warna agar langsung terlihat jelas saat dipilih
+      btn.style.cssText = `
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        text-align: left;
+        padding: 12px 16px;
+        margin-bottom: 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 1rem;
+        transition: all 0.15s ease;
+        border: 2px solid ${isSelected ? "#2563eb" : "#cbd5e1"};
+        background-color: ${isSelected ? "#dbeafe" : "#ffffff"};
+        color: ${isSelected ? "#1e3a8a" : "#0f172a"};
+        font-weight: ${isSelected ? "600" : "400"};
+      `;
+
+      btn.innerHTML = `
+        <span class="opt-letter" style="
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          min-width: 30px;
+          height: 30px;
+          border-radius: 50%;
+          font-weight: 700;
+          background-color: ${isSelected ? "#2563eb" : "#e2e8f0"};
+          color: ${isSelected ? "#ffffff" : "#334155"};
+        ">${opt.id}</span>
+        <span>${opt.text}</span>
+      `;
+
       btn.onclick = () => {
         examState.userAnswers[q.id] = opt.id;
         renderQuestion(index);
@@ -240,15 +274,27 @@ function renderQuestion(index) {
     q.options.forEach((opt) => {
       const isChecked = currentSelected.includes(opt.id);
       const label = document.createElement("label");
-      label.className = "option-btn" + (isChecked ? " selected" : "");
-      label.style.display = "flex";
-      label.style.alignItems = "center";
-      label.style.gap = "10px";
-      label.style.cursor = "pointer";
+      label.className = "option-btn" + (isChecked ? " selected active" : "");
+
+      label.style.cssText = `
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        width: 100%;
+        padding: 12px 16px;
+        margin-bottom: 10px;
+        border-radius: 8px;
+        cursor: pointer;
+        font-size: 1rem;
+        border: 2px solid ${isChecked ? "#2563eb" : "#cbd5e1"};
+        background-color: ${isChecked ? "#dbeafe" : "#ffffff"};
+        color: ${isChecked ? "#1e3a8a" : "#0f172a"};
+        font-weight: ${isChecked ? "600" : "400"};
+      `;
 
       label.innerHTML = `
-        <input type="checkbox" value="${opt.id}" ${isChecked ? "checked" : ""} style="width:18px;height:18px;" />
-        <span class="opt-letter">${opt.id}.</span>
+        <input type="checkbox" value="${opt.id}" ${isChecked ? "checked" : ""} style="width:18px;height:18px;accent-color:#2563eb;" />
+        <span class="opt-letter" style="font-weight:700;">${opt.id}.</span>
         <span>${opt.text}</span>
       `;
 
