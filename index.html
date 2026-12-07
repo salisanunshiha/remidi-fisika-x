@@ -14,6 +14,7 @@
       <h1>Ulangan Remidi Fisika Kelas X – Semester Ganjil</h1>
     </div>
     <div id="exam-hud" class="hud hidden">
+      <div class="hud-pill attempt-pill" id="attempt-badge">Percobaan: 1/3</div>
       <div class="hud-pill violation-pill" id="violation-badge">Pelanggaran: 0/3</div>
       <div class="hud-pill timer-pill" id="timer-display">45:00</div>
     </div>
@@ -23,8 +24,13 @@
   <main id="screen-login" class="container">
     <div class="card login-card">
       <h2>Identitas Peserta Remidi</h2>
-      <p class="subtitle">Pastikan data diri benar. Ujian menggunakan mode layar penuh (Fullscreen) dan anti-kecurangan aktif.</p>
+      <p class="subtitle">Pastikan data diri benar. Ujian menggunakan mode layar penuh (Fullscreen) dan sistem anti-kecurangan aktif.</p>
       
+      <!-- INFO SISA KESEMPATAN -->
+      <div id="attempt-status-banner" style="background:#eef2ff; border-left:4px solid #3b82f6; padding:10px 14px; margin-bottom:15px; border-radius:4px; font-size:0.95rem;">
+        Kesempatan Mengerjakan: <strong id="remaining-attempts-text">3 dari 3 kali</strong>
+      </div>
+
       <form id="login-form">
         <div class="form-group">
           <label for="student-name">Nama Lengkap</label>
@@ -55,15 +61,19 @@
         </div>
 
         <div class="rules-box">
-          <strong>Tata Tertib Ujian:</strong>
+          <strong>Tata Tertib & Peringatan Penting:</strong>
           <ul>
-            <li>Jumlah soal: <strong>25 butir acak</strong> dari 100 bank soal (Waktu: <strong>45 menit</strong>).</li>
-            <li>Dilarang keluar dari mode layar penuh, berpindah tab, atau membuka aplikasi lain (Maksimal <strong>3 kali peringatan</strong> sebelum terkunci otomatis).</li>
-            <li>Klik kanan, salin-tempel (copy-paste), dan Inspect Element dinonaktifkan.</li>
+            <li>Jumlah soal: <strong>25 butir acak</strong> dari bank soal (Waktu: <strong>45 menit</strong>).</li>
+            <li>Ujian hanya dapat dikerjakan <strong>MAKSIMAL 3 KALI</strong> pada perangkat ini. Setelah 3 kali selesai, sistem akan <strong>TERKUNCI OTOMATIS</strong>.</li>
+            <li style="color: #b91c1c; background: #fef2f2; padding: 6px 8px; border-radius: 4px; margin: 4px 0;">
+              <strong>⚠️ PERHATIAN PENGGUNA HP:</strong> Jangan biarkan layar HP diam hingga redup/mati (<em>sleep/lock screen</em>) tanpa disentuh! Layar yang mati otomatis akan terdeteksi sebagai keluar aplikasi dan <strong>TERCATAT SEBAGAI PELANGGARAN</strong>. Atur waktu tunggu layar (<em>Screen Timeout</em>) HP Anda ke minimal 10–30 menit sebelum mulai.
+            </li>
+            <li>Dilarang keluar dari mode layar penuh, berpindah tab, membuka notifikasi mengambang, atau membuka aplikasi lain. <strong>Jika pelanggaran lebih dari 3 kali (pelanggaran ke-4), ujian langsung dihentikan dan TERKUNCI PERMANEN.</strong></li>
+            <li>Klik kanan, salin-tempel (<em>copy-paste</em>), dan <em>Inspect Element</em> dinonaktifkan.</li>
           </ul>
         </div>
 
-        <button type="submit" class="btn btn-primary btn-block">Mulai Ujian (Masuk Layar Penuh)</button>
+        <button type="submit" id="btn-start-exam" class="btn btn-primary btn-block">Mulai Ujian (Masuk Layar Penuh)</button>
       </form>
     </div>
   </main>
@@ -109,7 +119,7 @@
   <main id="screen-result" class="container hidden">
     <div class="card result-card">
       <div class="result-icon" id="result-icon">✓</div>
-      <h2>Ujian Remidi Selesai</h2>
+      <h2 id="result-title">Ujian Remidi Selesai</h2>
       <p id="result-student-info" class="subtitle"></p>
 
       <div class="score-box">
@@ -118,11 +128,17 @@
         <div class="status-badge" id="final-status-display">MEMPROSES...</div>
       </div>
 
-      <p class="security-note">
-        Perangkat ini telah dikunci untuk mencegah pengerjaan ulang. Kunci jawaban tidak ditampilkan demi keamanan soal.
+      <p id="attempt-info-result" style="font-weight: 600; margin-top: 12px;"></p>
+
+      <p class="security-note" id="security-note-text">
+        Kunci jawaban dan pembahasan tidak ditampilkan demi keamanan soal.
       </p>
 
-      <button type="button" id="btn-teacher-unlock" class="btn btn-outline-sm">Buka Kunci (Khusus Guru)</button>
+      <!-- Tombol Ulangi Ujian (Hanya muncul jika percobaan < 3 dan tidak terkunci pelanggaran) -->
+      <div style="display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 16px;">
+        <button type="button" id="btn-retry-exam" class="btn btn-primary hidden">Kerjakan Ulang (Sisa Kesempatan)</button>
+        <button type="button" id="btn-teacher-unlock" class="btn btn-outline-sm">Reset Kunci (Khusus Guru)</button>
+      </div>
     </div>
   </main>
 
@@ -130,8 +146,11 @@
   <div id="modal-warning" class="modal hidden">
     <div class="modal-content warning-modal">
       <h3>⚠️ PERINGATAN KEAMANAN!</h3>
-      <p id="warning-message">Anda terdeteksi meninggalkan layar ujian atau keluar dari mode layar penuh.</p>
+      <p id="warning-message">Anda terdeteksi meninggalkan layar ujian, layar HP mati/sleep, atau keluar dari mode layar penuh.</p>
       <p class="warning-count" id="warning-counter-text">Pelanggaran: 1 / 3</p>
+      <p style="font-size: 0.85rem; color: #b91c1c; margin-bottom: 12px;">
+        Ingat: Jika pelanggaran melebihi 3 kali (pelanggaran ke-4), ujian otomatis dihentikan dan perangkat dikunci!
+      </p>
       <button type="button" id="btn-resume-fullscreen" class="btn btn-danger">Kembali ke Layar Penuh</button>
     </div>
   </div>
@@ -140,7 +159,7 @@
   <div id="modal-pin" class="modal hidden">
     <div class="modal-content">
       <h3>Otorisasi Guru</h3>
-      <p>Masukkan PIN Guru untuk mereset kunci perangkat ini:</p>
+      <p>Masukkan PIN Guru untuk mereset kunci dan riwayat percobaan pada perangkat ini:</p>
       <input type="password" id="teacher-pin-input" placeholder="Masukkan PIN" />
       <div class="modal-actions">
         <button type="button" id="btn-cancel-pin" class="btn btn-secondary">Batal</button>
