@@ -7,10 +7,10 @@ const CONFIG = {
   TOTAL_QUESTIONS: 25,     // Jumlah soal per sesi
   DURATION_MINUTES: 45,    // Waktu pengerjaan (menit)
   KKM_SCORE: 75,           // Batas nilai tuntas
-  TEACHER_PIN: "992026"    // Ganti PIN Guru sesuai keinginan Anda
+  TEACHER_PIN: "992026",   // PIN Guru untuk reset kunci
+  APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbxLMel-_EnlRm8vrXBriNwxIXZDcZHfo03BvZAdi956grrHCNfCwOokAouyQ7xZhqe2/exec"
 };
 
-// Kunci penyimpanan lokal browser (localStorage)
 const STORAGE_KEYS = {
   ATTEMPTS: "remidi_fisika_attempts_v1",
   IS_LOCKED: "remidi_fisika_locked_v1",
@@ -18,13 +18,12 @@ const STORAGE_KEYS = {
   LAST_RESULT: "remidi_fisika_last_result_v1"
 };
 
-// State Ujian
 let examState = {
   studentName: "",
   studentClass: "",
   studentAbsen: "",
   selectedQuestions: [],
-  userAnswers: {},
+  userAnswers: {},      // Menyimpan jawaban berdasarkan q.id (misal: { Q001: "C", Q003: ["A","C","D"], ... })
   doubtQuestions: {},
   currentIndex: 0,
   violations: 0,
@@ -48,13 +47,11 @@ function checkInitialLockStatus() {
   const attempts = parseInt(localStorage.getItem(STORAGE_KEYS.ATTEMPTS) || "0", 10);
   const remaining = Math.max(0, CONFIG.MAX_ATTEMPTS - attempts);
 
-  // Update teks sisa kesempatan di layar login
   const remText = document.getElementById("remaining-attempts-text");
   if (remText) {
     remText.textContent = `${remaining} dari ${CONFIG.MAX_ATTEMPTS} kali`;
   }
 
-  // Jika sudah terkunci atau percobaan sudah >= 3
   if (isLocked || attempts >= CONFIG.MAX_ATTEMPTS) {
     const savedResult = JSON.parse(localStorage.getItem(STORAGE_KEYS.LAST_RESULT) || "null");
     const reason = localStorage.getItem(STORAGE_KEYS.LOCK_REASON) || "Batas maksimal 3 kali pengerjaan telah tercapai.";
@@ -62,16 +59,13 @@ function checkInitialLockStatus() {
   }
 }
 
-// ==========================================
-// WAKE LOCK API (MEMBANTU MENAHAN LAYAR HP TETAP MENYALA)
-// ==========================================
 async function requestScreenWakeLock() {
   try {
     if ("wakeLock" in navigator) {
       examState.wakeLock = await navigator.wakeLock.request("screen");
     }
   } catch (err) {
-    console.warn("WakeLock tidak didukung atau ditolak browser:", err);
+    console.warn("WakeLock tidak didukung/ditolak:", err);
   }
 }
 
@@ -80,6 +74,11 @@ async function requestScreenWakeLock() {
 // ==========================================
 function startExam(e) {
   e.preventDefault();
+
+  if (typeof QUESTION_BANK === "undefined" || !Array.isArray(QUESTION_BANK) || QUESTION_BANK.length === 0) {
+    alert("Bank soal (QUESTION_BANK) gagal dimuat! Pastikan file questions.js berada di folder yang sama.");
+    return;
+  }
 
   const attempts = parseInt(localStorage.getItem(STORAGE_KEYS.ATTEMPTS) || "0", 10);
   const isLocked = localStorage.getItem(STORAGE_KEYS.IS_LOCKED) === "true";
@@ -90,16 +89,13 @@ function startExam(e) {
     return;
   }
 
-  // Ambil data siswa
   examState.studentName = document.getElementById("student-name").value.trim();
   examState.studentClass = document.getElementById("student-class").value;
   examState.studentAbsen = document.getElementById("student-absen").value;
 
-  // Catat penambahan percobaan saat mulai mengerjakan
   const currentAttempt = attempts + 1;
   localStorage.setItem(STORAGE_KEYS.ATTEMPTS, currentAttempt.toString());
 
-  // Reset state ujian
   examState.violations = 0;
   examState.currentIndex = 0;
   examState.userAnswers = {};
@@ -107,15 +103,12 @@ function startExam(e) {
   examState.timeLeft = CONFIG.DURATION_MINUTES * 60;
   examState.isExamActive = true;
 
-  // Acak 25 soal dari bank soal (mendukung nama variabel `questions` atau `questionBank`)
-  const bank = typeof questions !== "undefined" ? questions : (typeof questionBank !== "undefined" ? questionBank : []);
-  examState.selectedQuestions = shuffleArray([...bank]).slice(0, CONFIG.TOTAL_QUESTIONS);
+  // Acak 25 soal dari QUESTION_BANK
+  examState.selectedQuestions = shuffleArray([...QUESTION_BANK]).slice(0, CONFIG.TOTAL_QUESTIONS);
 
-  // Masuk Fullscreen & WakeLock
   enterFullscreen();
   requestScreenWakeLock();
 
-  // Update UI Header & Layar
   document.getElementById("attempt-badge").textContent = `Percobaan: ${currentAttempt}/${CONFIG.MAX_ATTEMPTS}`;
   document.getElementById("violation-badge").textContent = `Pelanggaran: 0/${CONFIG.MAX_VIOLATIONS}`;
   document.getElementById("student-mini-info").innerHTML = `
@@ -134,10 +127,9 @@ function startExam(e) {
 }
 
 // ==========================================
-// SISTEM ANTI-CHEAT & DETEKSI LAYAR HP MATI
+// ANTI-CHEAT & DETEKSI LAYAR HP MATI
 // ==========================================
 function setupSecurityListeners() {
-  // 1. Deteksi pindah tab, minimize, atau layar HP mati/sleep
   document.addEventListener("visibilitychange", () => {
     if (document.hidden && examState.isExamActive) {
       registerViolation("Layar HP mati/terkunci atau Anda berpindah tab/aplikasi lain!");
@@ -146,36 +138,27 @@ function setupSecurityListeners() {
     }
   });
 
-  // 2. Deteksi kehilangan fokus jendela (split screen / notifikasi mengambang)
   window.addEventListener("blur", () => {
     if (examState.isExamActive) {
       registerViolation("Jendela ujian kehilangan fokus (membuka aplikasi lain atau panel notifikasi).");
     }
   });
 
-  // 3. Deteksi keluar dari mode Fullscreen
   document.addEventListener("fullscreenchange", () => {
     if (!document.fullscreenElement && examState.isExamActive) {
       registerViolation("Anda keluar dari mode layar penuh (Fullscreen).");
     }
   });
 
-  // 4. Blokir Klik Kanan, Copy, Paste, dan Shortcut DevTools
-  document.addEventListener("contextmenu", (e) => {
-    if (examState.isExamActive) e.preventDefault();
-  });
-  document.addEventListener("copy", (e) => {
-    if (examState.isExamActive) e.preventDefault();
-  });
-  document.addEventListener("paste", (e) => {
-    if (examState.isExamActive) e.preventDefault();
-  });
+  document.addEventListener("contextmenu", (e) => { if (examState.isExamActive) e.preventDefault(); });
+  document.addEventListener("copy", (e) => { if (examState.isExamActive) e.preventDefault(); });
+  document.addEventListener("paste", (e) => { if (examState.isExamActive) e.preventDefault(); });
   document.addEventListener("keydown", (e) => {
     if (!examState.isExamActive) return;
     if (
       e.key === "F12" ||
-      (e.ctrlKey && e.shiftKey && (e.key === "I" || e.key === "J" || e.key === "C")) ||
-      (e.ctrlKey && (e.key === "u" || e.key === "U" || e.key === "c" || e.key === "v"))
+      (e.ctrlKey && e.shiftKey && ["I", "J", "C"].includes(e.key.toUpperCase())) ||
+      (e.ctrlKey && ["U", "C", "V"].includes(e.key.toUpperCase()))
     ) {
       e.preventDefault();
     }
@@ -185,36 +168,40 @@ function setupSecurityListeners() {
 let violationCooldown = false;
 function registerViolation(reasonText) {
   if (!examState.isExamActive || violationCooldown) return;
-
-  // Mencegah double-count dalam 1,5 detik saat blur & visibilitychange aktif bersamaan
   violationCooldown = true;
   setTimeout(() => { violationCooldown = false; }, 1500);
 
   examState.violations++;
   document.getElementById("violation-badge").textContent = `Pelanggaran: ${examState.violations}/${CONFIG.MAX_VIOLATIONS}`;
 
-  // Jika pelanggaran LEBIH DARI 3 KALI (pelanggaran ke-4), kunci permanen!
+  // Jika pelanggaran > 3 kali (pelanggaran ke-4), langsung kunci permanen
   if (examState.violations > CONFIG.MAX_VIOLATIONS) {
-    finishExam(true, `Terkunci otomatis karena melanggar tata tertib lebih dari ${CONFIG.MAX_VIOLATIONS} kali (${reasonText})`);
+    finishExam(true, `Terkunci otomatis karena melanggar aturan lebih dari ${CONFIG.MAX_VIOLATIONS} kali (${reasonText})`);
     return;
   }
 
-  // Tampilkan modal peringatan (untuk pelanggaran 1, 2, dan 3)
   document.getElementById("warning-message").textContent = reasonText;
   document.getElementById("warning-counter-text").textContent = `Pelanggaran ke-${examState.violations} dari batas maksimal ${CONFIG.MAX_VIOLATIONS}`;
   document.getElementById("modal-warning").classList.remove("hidden");
 }
 
 // ==========================================
-// RENDER SOAL & NAVIGASI
+// RENDER 4 TIPE SOAL (PG, PGK, BS, JODOH)
 // ==========================================
 function renderQuestion(index) {
   examState.currentIndex = index;
   const q = examState.selectedQuestions[index];
   if (!q) return;
 
+  const typeNames = {
+    pg: "Pilihan Ganda",
+    pgk: "Pilihan Ganda Kompleks",
+    bs: "Benar / Salah",
+    jodoh: "Menjodohkan"
+  };
+
   document.getElementById("q-number-label").textContent = `Soal ${index + 1} dari ${examState.selectedQuestions.length}`;
-  document.getElementById("q-type-label").textContent = q.type || "Pilihan Ganda";
+  document.getElementById("q-type-label").textContent = typeNames[q.type] || "Pilihan Ganda";
 
   const stimulusEl = document.getElementById("q-stimulus");
   if (q.stimulus) {
@@ -225,51 +212,186 @@ function renderQuestion(index) {
     stimulusEl.classList.add("hidden");
   }
 
-  document.getElementById("q-text").innerHTML = q.question || q.text;
+  document.getElementById("q-text").innerHTML = q.question;
 
-  // Render Opsi Jawaban
   const optionsContainer = document.getElementById("q-options");
   optionsContainer.innerHTML = "";
-  const labels = ["A", "B", "C", "D", "E"];
 
-  (q.options || []).forEach((optText, optIdx) => {
-    const btn = document.createElement("button");
-    btn.type = "button";
-    btn.className = "option-btn" + (examState.userAnswers[index] === optIdx ? " selected" : "");
-    btn.innerHTML = `<span class="opt-letter">${labels[optIdx]}.</span> <span>${optText}</span>`;
-    btn.onclick = () => {
-      examState.userAnswers[index] = optIdx;
-      renderQuestion(index);
-      renderNavGrid();
-    };
-    optionsContainer.appendChild(btn);
-  });
+  // 1. TIPE PILIHAN GANDA (pg)
+  if (q.type === "pg") {
+    q.options.forEach((opt) => {
+      const isSelected = examState.userAnswers[q.id] === opt.id;
+      const btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "option-btn" + (isSelected ? " selected" : "");
+      btn.innerHTML = `<span class="opt-letter">${opt.id}.</span> <span>${opt.text}</span>`;
+      btn.onclick = () => {
+        examState.userAnswers[q.id] = opt.id;
+        renderQuestion(index);
+        renderNavGrid();
+      };
+      optionsContainer.appendChild(btn);
+    });
+  }
 
-  // Checkbox Ragu-ragu
-  const chkDoubt = document.getElementById("chk-doubt");
-  chkDoubt.checked = !!examState.doubtQuestions[index];
+  // 2. TIPE PILIHAN GANDA KOMPLEKS (pgk - pilih lebih dari satu)
+  else if (q.type === "pgk") {
+    const currentSelected = Array.isArray(examState.userAnswers[q.id]) ? examState.userAnswers[q.id] : [];
+    q.options.forEach((opt) => {
+      const isChecked = currentSelected.includes(opt.id);
+      const label = document.createElement("label");
+      label.className = "option-btn" + (isChecked ? " selected" : "");
+      label.style.display = "flex";
+      label.style.alignItems = "center";
+      label.style.gap = "10px";
+      label.style.cursor = "pointer";
 
-  // Tombol Prev/Next
+      label.innerHTML = `
+        <input type="checkbox" value="${opt.id}" ${isChecked ? "checked" : ""} style="width:18px;height:18px;" />
+        <span class="opt-letter">${opt.id}.</span>
+        <span>${opt.text}</span>
+      `;
+
+      label.querySelector("input").addEventListener("change", (e) => {
+        let updated = [...currentSelected];
+        if (e.target.checked) {
+          if (!updated.includes(opt.id)) updated.push(opt.id);
+        } else {
+          updated = updated.filter((item) => item !== opt.id);
+        }
+        updated.sort();
+        if (updated.length > 0) {
+          examState.userAnswers[q.id] = updated;
+        } else {
+          delete examState.userAnswers[q.id];
+        }
+        renderQuestion(index);
+        renderNavGrid();
+      });
+
+      optionsContainer.appendChild(label);
+    });
+  }
+
+  // 3. TIPE BENAR / SALAH (bs)
+  else if (q.type === "bs") {
+    const currentBS = examState.userAnswers[q.id] || {};
+    const table = document.createElement("table");
+    table.style.width = "100%";
+    table.style.borderCollapse = "collapse";
+    table.innerHTML = `
+      <thead>
+        <tr style="background:#f1f5f9;">
+          <th style="padding:10px;border:1px solid #cbd5e1;text-align:left;">Pernyataan</th>
+          <th style="padding:10px;border:1px solid #cbd5e1;width:85px;text-align:center;">Benar</th>
+          <th style="padding:10px;border:1px solid #cbd5e1;width:85px;text-align:center;">Salah</th>
+        </tr>
+      </thead>
+      <tbody></tbody>
+    `;
+
+    const tbody = table.querySelector("tbody");
+    q.statements.forEach((stmt, sIdx) => {
+      const tr = document.createElement("tr");
+      const val = currentBS[sIdx];
+      tr.innerHTML = `
+        <td style="padding:10px;border:1px solid #cbd5e1;">${stmt}</td>
+        <td style="padding:10px;border:1px solid #cbd5e1;text-align:center;">
+          <input type="radio" name="bs_${q.id}_${sIdx}" value="B" ${val === "B" ? "checked" : ""} style="width:18px;height:18px;cursor:pointer;" />
+        </td>
+        <td style="padding:10px;border:1px solid #cbd5e1;text-align:center;">
+          <input type="radio" name="bs_${q.id}_${sIdx}" value="S" ${val === "S" ? "checked" : ""} style="width:18px;height:18px;cursor:pointer;" />
+        </td>
+      `;
+
+      tr.querySelectorAll("input").forEach((radio) => {
+        radio.addEventListener("change", (e) => {
+          const updatedBS = { ...(examState.userAnswers[q.id] || {}) };
+          updatedBS[sIdx] = e.target.value;
+          examState.userAnswers[q.id] = updatedBS;
+          renderNavGrid();
+        });
+      });
+
+      tbody.appendChild(tr);
+    });
+    optionsContainer.appendChild(table);
+  }
+
+  // 4. TIPE MENJODOHKAN (jodoh)
+  else if (q.type === "jodoh") {
+    const currentMatch = examState.userAnswers[q.id] || {};
+    q.leftItems.forEach((item) => {
+      const row = document.createElement("div");
+      row.style.padding = "12px";
+      row.style.border = "1px solid #cbd5e1";
+      row.style.borderRadius = "8px";
+      row.style.marginBottom = "10px";
+      row.style.background = "#f8fafc";
+
+      let selectHTML = `<option value="">-- Pilih Pasangan Jawaban --</option>`;
+      q.rightOptions.forEach((rOpt) => {
+        const selectedAttr = currentMatch[item.id] === rOpt.id ? "selected" : "";
+        selectHTML += `<option value="${rOpt.id}" ${selectedAttr}>${rOpt.text}</option>`;
+      });
+
+      row.innerHTML = `
+        <div style="margin-bottom:8px;font-weight:500;">${item.text}</div>
+        <select style="width:100%;padding:8px;border-radius:6px;border:1px solid #94a3b8;">
+          ${selectHTML}
+        </select>
+      `;
+
+      row.querySelector("select").addEventListener("change", (e) => {
+        const updatedMatch = { ...(examState.userAnswers[q.id] || {}) };
+        if (e.target.value) {
+          updatedMatch[item.id] = e.target.value;
+        } else {
+          delete updatedMatch[item.id];
+        }
+        if (Object.keys(updatedMatch).length > 0) {
+          examState.userAnswers[q.id] = updatedMatch;
+        } else {
+          delete examState.userAnswers[q.id];
+        }
+        renderNavGrid();
+      });
+
+      optionsContainer.appendChild(row);
+    });
+  }
+
+  document.getElementById("chk-doubt").checked = !!examState.doubtQuestions[q.id];
   document.getElementById("btn-prev").disabled = index === 0;
   document.getElementById("btn-next").disabled = index === examState.selectedQuestions.length - 1;
 
   renderNavGrid();
 }
 
+function isQuestionAnswered(q) {
+  const ans = examState.userAnswers[q.id];
+  if (!ans) return false;
+  if (q.type === "pg") return Boolean(ans);
+  if (q.type === "pgk") return Array.isArray(ans) && ans.length > 0;
+  if (q.type === "bs") return Object.keys(ans).length === q.statements.length;
+  if (q.type === "jodoh") return Object.keys(ans).length === q.leftItems.length;
+  return false;
+}
+
 function renderNavGrid() {
   const grid = document.getElementById("nav-grid");
   grid.innerHTML = "";
 
-  examState.selectedQuestions.forEach((_, idx) => {
+  examState.selectedQuestions.forEach((q, idx) => {
     const btn = document.createElement("button");
     btn.type = "button";
     btn.textContent = idx + 1;
     btn.className = "nav-btn";
 
     if (idx === examState.currentIndex) btn.classList.add("active");
-    if (examState.doubtQuestions[idx]) {
+    if (examState.doubtQuestions[q.id]) {
       btn.classList.add("doubt");
-    } else if (examState.userAnswers[idx] !== undefined) {
+    } else if (isQuestionAnswered(q)) {
       btn.classList.add("answered");
     }
 
@@ -279,7 +401,7 @@ function renderNavGrid() {
 }
 
 // ==========================================
-// TIMER & PENYELESAIAN UJIAN
+// TIMER & PENGIRIMAN JAWABAN KE SERVER
 // ==========================================
 function startTimer() {
   clearInterval(examState.timerInterval);
@@ -296,7 +418,7 @@ function startTimer() {
   }, 1000);
 }
 
-function finishExam(forcedByViolation = false, reasonMessage = "") {
+async function finishExam(forcedByViolation = false, reasonMessage = "") {
   examState.isExamActive = false;
   clearInterval(examState.timerInterval);
   document.getElementById("modal-warning").classList.add("hidden");
@@ -305,24 +427,58 @@ function finishExam(forcedByViolation = false, reasonMessage = "") {
     document.exitFullscreen().catch(() => {});
   }
 
-  // Hitung Skor Akhir (Tanpa menampilkan kunci jawaban)
-  let correctCount = 0;
-  examState.selectedQuestions.forEach((q, idx) => {
-    const correctIdx = q.answer !== undefined ? q.answer : q.correct;
-    if (examState.userAnswers[idx] === correctIdx) {
-      correctCount++;
-    }
-  });
-
-  const totalQ = examState.selectedQuestions.length || 1;
-  const finalScore = Math.round((correctCount / totalQ) * 100);
   const attemptsUsed = parseInt(localStorage.getItem(STORAGE_KEYS.ATTEMPTS) || "1", 10);
+
+  // Tampilkan layar hasil segera dengan status memproses skor dari server
+  document.getElementById("screen-login").classList.add("hidden");
+  document.getElementById("screen-exam").classList.add("hidden");
+  document.getElementById("exam-hud").classList.add("hidden");
+  document.getElementById("screen-result").classList.remove("hidden");
+
+  document.getElementById("result-student-info").textContent =
+    `${examState.studentName} (${examState.studentClass} / Absen ${examState.studentAbsen})`;
+  document.getElementById("final-score-display").textContent = "...";
+  document.getElementById("final-status-display").textContent = "MENGHITUNG SKOR...";
+
+  let serverScore = "--";
+
+  // Kirim jawaban ke Google Apps Script untuk dinilai secara aman tanpa kunci jawaban di client
+  if (CONFIG.APPS_SCRIPT_URL && CONFIG.APPS_SCRIPT_URL.startsWith("http")) {
+    try {
+      const payload = {
+        nama: examState.studentName,
+        kelas: examState.studentClass,
+        absen: examState.studentAbsen,
+        percobaanKe: attemptsUsed,
+        pelanggaran: examState.violations,
+        statusKunci: forcedByViolation ? "TERKUNCI_PELANGGARAN" : "SELESAI",
+        questionIds: examState.selectedQuestions.map((q) => q.id),
+        answers: examState.userAnswers
+      };
+
+      const response = await fetch(CONFIG.APPS_SCRIPT_URL, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      const resJson = await response.json();
+      if (resJson && resJson.score !== undefined) {
+        serverScore = resJson.score;
+      }
+    } catch (err) {
+      console.error("Gagal mengirim jawaban ke server:", err);
+      serverScore = "Terkirim (Cek Guru)";
+    }
+  } else {
+    // Fallback jika URL Apps Script belum diisi: hitung persentase soal yang terjawab
+    const answeredCount = examState.selectedQuestions.filter((q) => isQuestionAnswered(q)).length;
+    serverScore = `Terjawab ${answeredCount}/${examState.selectedQuestions.length}`;
+  }
 
   const resultData = {
     name: examState.studentName,
     studentClass: examState.studentClass,
     absen: examState.studentAbsen,
-    score: finalScore,
+    score: serverScore,
     attemptsUsed: attemptsUsed,
     forcedByViolation: forcedByViolation,
     reasonMessage: reasonMessage
@@ -330,9 +486,7 @@ function finishExam(forcedByViolation = false, reasonMessage = "") {
 
   localStorage.setItem(STORAGE_KEYS.LAST_RESULT, JSON.stringify(resultData));
 
-  // Cek apakah harus dikunci permanen:
-  // 1. Jika dipaksa berhenti karena pelanggaran > 3x
-  // 2. Jika sudah mencapai batas maksimal 3x pengerjaan
+  // Kunci perangkat jika pelanggaran > 3 kali ATAU percobaan sudah mencapai 3 kali
   if (forcedByViolation || attemptsUsed >= CONFIG.MAX_ATTEMPTS) {
     const lockReason = forcedByViolation
       ? reasonMessage
@@ -345,17 +499,10 @@ function finishExam(forcedByViolation = false, reasonMessage = "") {
   }
 }
 
-// ==========================================
-// TAMPILAN LAYAR HASIL (TERKUNCI VS MASIH ADA KESEMPATAN)
-// ==========================================
 function showNormalResultScreen(data) {
-  document.getElementById("screen-login").classList.add("hidden");
-  document.getElementById("screen-exam").classList.add("hidden");
-  document.getElementById("exam-hud").classList.add("hidden");
-  document.getElementById("screen-result").classList.remove("hidden");
-
   const remaining = CONFIG.MAX_ATTEMPTS - data.attemptsUsed;
-  const isPassed = data.score >= CONFIG.KKM_SCORE;
+  const numericScore = typeof data.score === "number" ? data.score : null;
+  const isPassed = numericScore !== null && numericScore >= CONFIG.KKM_SCORE;
 
   document.getElementById("result-icon").textContent = isPassed ? "✓" : "!";
   document.getElementById("result-title").textContent = "Ujian Remidi Selesai";
@@ -364,8 +511,12 @@ function showNormalResultScreen(data) {
 
   document.getElementById("final-score-display").textContent = data.score;
   const statusEl = document.getElementById("final-status-display");
-  statusEl.textContent = isPassed ? "TUNTAS (KKM 75)" : "BELUM TUNTAS (KKM 75)";
-  statusEl.className = "status-badge " + (isPassed ? "status-pass" : "status-fail");
+  if (numericScore !== null) {
+    statusEl.textContent = isPassed ? "TUNTAS (KKM 75)" : "BELUM TUNTAS (KKM 75)";
+    statusEl.className = "status-badge " + (isPassed ? "status-pass" : "status-fail");
+  } else {
+    statusEl.textContent = "JAWABAN TERSIMPAN";
+  }
 
   document.getElementById("attempt-info-result").textContent =
     `Percobaan ke-${data.attemptsUsed} dari ${CONFIG.MAX_ATTEMPTS}. Sisa kesempatan mengulang: ${remaining} kali.`;
@@ -387,18 +538,21 @@ function showLockedResultScreen(data, lockReason) {
   document.getElementById("result-title").textContent = "Akses Ujian Terkunci";
 
   if (data) {
-    const isPassed = data.score >= CONFIG.KKM_SCORE;
+    const numericScore = typeof data.score === "number" ? data.score : null;
+    const isPassed = numericScore !== null && numericScore >= CONFIG.KKM_SCORE;
     document.getElementById("result-student-info").textContent =
       `${data.name} (${data.studentClass} / Absen ${data.absen})`;
     document.getElementById("final-score-display").textContent = data.score;
 
     const statusEl = document.getElementById("final-status-display");
     if (data.forcedByViolation) {
-      statusEl.textContent = "DIDISKUALIFIKASI / TERKUNCI PELANGGARAN";
+      statusEl.textContent = "TERKUNCI AKIBAT PELANGGARAN";
       statusEl.className = "status-badge status-fail";
-    } else {
+    } else if (numericScore !== null) {
       statusEl.textContent = isPassed ? "TUNTAS (KKM 75)" : "BELUM TUNTAS (KKM 75)";
       statusEl.className = "status-badge " + (isPassed ? "status-pass" : "status-fail");
+    } else {
+      statusEl.textContent = "PERANGKAT TERKUNCI";
     }
     document.getElementById("attempt-info-result").textContent =
       `Total percobaan digunakan: ${data.attemptsUsed} dari ${CONFIG.MAX_ATTEMPTS}.`;
@@ -410,12 +564,11 @@ function showLockedResultScreen(data, lockReason) {
   document.getElementById("security-note-text").innerHTML =
     `<strong>Status Perangkat Terkunci:</strong> ${lockReason}<br>Kunci jawaban tidak ditampilkan demi keamanan soal.`;
 
-  // Sembunyikan tombol ulangi
   document.getElementById("btn-retry-exam").classList.add("hidden");
 }
 
 // ==========================================
-// EVENT LISTENERS TOMBOL & MODAL
+// EVENT LISTENERS
 // ==========================================
 function setupEventListeners() {
   document.getElementById("login-form").addEventListener("submit", startExam);
@@ -431,33 +584,33 @@ function setupEventListeners() {
   });
 
   document.getElementById("chk-doubt").addEventListener("change", (e) => {
-    examState.doubtQuestions[examState.currentIndex] = e.target.checked;
-    renderNavGrid();
+    const q = examState.selectedQuestions[examState.currentIndex];
+    if (q) {
+      examState.doubtQuestions[q.id] = e.target.checked;
+      renderNavGrid();
+    }
   });
 
   document.getElementById("btn-submit-exam").addEventListener("click", () => {
-    const answeredCount = Object.keys(examState.userAnswers).length;
+    const answeredCount = examState.selectedQuestions.filter((q) => isQuestionAnswered(q)).length;
     const total = examState.selectedQuestions.length;
     if (confirm(`Anda telah menjawab ${answeredCount} dari ${total} soal. Yakin ingin mengumpulkan jawaban?`)) {
       finishExam(false, "Dikumpulkan oleh peserta.");
     }
   });
 
-  // Tombol Kembali ke Layar Penuh di Modal Peringatan
   document.getElementById("btn-resume-fullscreen").addEventListener("click", () => {
     document.getElementById("modal-warning").classList.add("hidden");
     enterFullscreen();
     requestScreenWakeLock();
   });
 
-  // Tombol Kerjakan Ulang (Jika masih ada sisa kesempatan)
   document.getElementById("btn-retry-exam").addEventListener("click", () => {
     document.getElementById("screen-result").classList.add("hidden");
     document.getElementById("screen-login").classList.remove("hidden");
     checkInitialLockStatus();
   });
 
-  // Modal Reset Guru
   document.getElementById("btn-teacher-unlock").addEventListener("click", () => {
     document.getElementById("teacher-pin-input").value = "";
     document.getElementById("modal-pin").classList.remove("hidden");
@@ -483,9 +636,6 @@ function setupEventListeners() {
   });
 }
 
-// ==========================================
-// HELPER FUNCTIONS
-// ==========================================
 function enterFullscreen() {
   const el = document.documentElement;
   if (el.requestFullscreen) el.requestFullscreen().catch(() => {});
