@@ -7,7 +7,7 @@ const CONFIG = {
   TOTAL_QUESTIONS: 25,     // Jumlah soal per sesi
   DURATION_MINUTES: 45,    // Waktu pengerjaan (menit)
   KKM_SCORE: 75,           // Batas nilai tuntas
-  TEACHER_PIN: "992026",   // PIN Guru untuk reset kunci
+  TEACHER_PIN: "992026",   // PIN Guru untuk reset kunci langsung
   APPS_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbxLMel-_EnlRm8vrXBriNwxIXZDcZHfo03BvZAdi956grrHCNfCwOokAouyQ7xZhqe2/exec"
 };
 
@@ -225,7 +225,6 @@ function renderQuestion(index) {
       btn.type = "button";
       btn.className = "option-btn" + (isSelected ? " selected active" : "");
 
-      // Paksa tampilan visual & warna agar langsung terlihat jelas saat dipilih
       btn.style.cssText = `
         display: flex;
         align-items: center;
@@ -434,12 +433,36 @@ function renderNavGrid() {
     btn.textContent = idx + 1;
     btn.className = "nav-btn";
 
-    if (idx === examState.currentIndex) btn.classList.add("active");
-    if (examState.doubtQuestions[q.id]) {
-      btn.classList.add("doubt");
-    } else if (isQuestionAnswered(q)) {
-      btn.classList.add("answered");
+    const isCurrent = idx === examState.currentIndex;
+    const isDoubt = !!examState.doubtQuestions[q.id];
+    const isAnswered = isQuestionAnswered(q);
+
+    let bgColor = "#ffffff";
+    let textColor = "#1e293b";
+    let borderColor = "#cbd5e1";
+
+    if (isDoubt) {
+      bgColor = "#fef08a";
+      textColor = "#854d0e";
+      borderColor = "#eab308";
+    } else if (isAnswered) {
+      bgColor = "#22c55e";
+      textColor = "#ffffff";
+      borderColor = "#16a34a";
     }
+
+    if (isCurrent) {
+      borderColor = "#2563eb";
+    }
+
+    btn.style.cssText = `
+      background-color: ${bgColor};
+      color: ${textColor};
+      border: ${isCurrent ? "3px solid " + borderColor : "1.5px solid " + borderColor};
+      font-weight: 700;
+      border-radius: 6px;
+      cursor: pointer;
+    `;
 
     btn.onclick = () => renderQuestion(idx);
     grid.appendChild(btn);
@@ -496,6 +519,7 @@ async function finishExam(forcedByViolation = false, reasonMessage = "") {
         kelas: examState.studentClass,
         absen: examState.studentAbsen,
         percobaanKe: attemptsUsed,
+        violations: examState.violations,
         pelanggaran: examState.violations,
         statusKunci: forcedByViolation ? "TERKUNCI_PELANGGARAN" : "SELESAI",
         questionIds: examState.selectedQuestions.map((q) => q.id),
@@ -504,18 +528,23 @@ async function finishExam(forcedByViolation = false, reasonMessage = "") {
 
       const response = await fetch(CONFIG.APPS_SCRIPT_URL, {
         method: "POST",
+        headers: {
+          "Content-Type": "text/plain;charset=utf-8"
+        },
         body: JSON.stringify(payload)
       });
       const resJson = await response.json();
-      if (resJson && resJson.score !== undefined) {
+      if (resJson && resJson.ok && resJson.score !== undefined) {
         serverScore = resJson.score;
+      } else {
+        console.error("Server error:", resJson);
+        serverScore = "Terkirim (Cek Guru)";
       }
     } catch (err) {
       console.error("Gagal mengirim jawaban ke server:", err);
       serverScore = "Terkirim (Cek Guru)";
     }
   } else {
-    // Fallback jika URL Apps Script belum diisi: hitung persentase soal yang terjawab
     const answeredCount = examState.selectedQuestions.filter((q) => isQuestionAnswered(q)).length;
     serverScore = `Terjawab ${answeredCount}/${examState.selectedQuestions.length}`;
   }
@@ -614,7 +643,7 @@ function showLockedResultScreen(data, lockReason) {
 }
 
 // ==========================================
-// EVENT LISTENERS
+// EVENT LISTENERS (TERMASUK RESET JARAK JAUH OPSI 1)
 // ==========================================
 function setupEventListeners() {
   document.getElementById("login-form").addEventListener("submit", startExam);
@@ -667,8 +696,8 @@ function setupEventListeners() {
   });
 
   document.getElementById("btn-confirm-pin").addEventListener("click", () => {
-    const pin = document.getElementById("teacher-pin-input").value;
-    if (pin === CONFIG.TEACHER_PIN) {
+    const pin = document.getElementById("teacher-pin-input").value.trim();
+    if (pin === String(CONFIG.TEACHER_PIN).trim()) {
       localStorage.removeItem(STORAGE_KEYS.ATTEMPTS);
       localStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
       localStorage.removeItem(STORAGE_KEYS.LOCK_REASON);
@@ -680,6 +709,50 @@ function setupEventListeners() {
       alert("PIN Guru salah!");
     }
   });
+
+  // FITUR OPSI 1: TOMBOL CEK IZIN RESET JARAK JAUH DARI GOOGLE SPREADSHEET
+  const btnUnlock = document.getElementById("btn-teacher-unlock");
+  if (btnUnlock && !document.getElementById("btn-remote-reset")) {
+    const remoteBtn = document.createElement("button");
+    remoteBtn.id = "btn-remote-reset";
+    remoteBtn.type = "button";
+    remoteBtn.textContent = "Cek Izin Reset Jarak Jauh dari Guru";
+    remoteBtn.style.cssText = "margin-top:8px;padding:10px 14px;border-radius:8px;border:1px solid #2563eb;background:#eff6ff;color:#1d4ed8;font-weight:600;cursor:pointer;width:100%;";
+    btnUnlock.parentNode.insertBefore(remoteBtn, btnUnlock.nextSibling);
+
+    remoteBtn.addEventListener("click", async () => {
+      const saved = JSON.parse(localStorage.getItem(STORAGE_KEYS.LAST_RESULT) || "null");
+      const nama = saved?.name || prompt("Masukkan Nama Lengkap sesuai yang didaftarkan:");
+      const kelas = saved?.studentClass || prompt("Masukkan Kelas (contoh: X-1):");
+      const absen = saved?.absen || prompt("Masukkan Nomor Absen:");
+      if (!nama || !kelas || !absen) return;
+
+      remoteBtn.textContent = "Mengecek izin ke server guru...";
+      remoteBtn.disabled = true;
+
+      try {
+        const url = `${CONFIG.APPS_SCRIPT_URL}?action=check_reset&nama=${encodeURIComponent(nama)}&kelas=${encodeURIComponent(kelas)}&absen=${encodeURIComponent(absen)}`;
+        const res = await fetch(url);
+        const json = await res.json();
+
+        if (json.reset) {
+          localStorage.removeItem(STORAGE_KEYS.ATTEMPTS);
+          localStorage.removeItem(STORAGE_KEYS.IS_LOCKED);
+          localStorage.removeItem(STORAGE_KEYS.LOCK_REASON);
+          localStorage.removeItem(STORAGE_KEYS.LAST_RESULT);
+          alert("Izin reset disetujui guru! Perangkat berhasil dibuka kembali.");
+          location.reload();
+        } else {
+          alert("Belum ada izin reset dari guru untuk nama/kelas/absen tersebut.");
+        }
+      } catch (err) {
+        alert("Gagal terhubung ke server guru. Periksa koneksi internet.");
+      } finally {
+        remoteBtn.textContent = "Cek Izin Reset Jarak Jauh dari Guru";
+        remoteBtn.disabled = false;
+      }
+    });
+  }
 }
 
 function enterFullscreen() {
